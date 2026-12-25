@@ -7,10 +7,14 @@
 "Keep current" = "Оставить текущую";
 "Generate a random name and bundle ID" = "Сгенерировать случайное имя и bundle ID";
 "Generate a bundle ID for this name" = "Сгенерировать bundle ID для этого имени";
+"Choose an installed signing identity" = "Выбрать установленный сертификат для подписи";
+"Team ID: %@" = "Team ID: %@";
+"SHA-256: %@" = "SHA-256: %@";
+"not set" = "не задан";
 "Click or drop an image" = "Нажмите или перетащите картинку";
 "PNG, JPEG, HEIC or ICNS. You can drop it on the square." = "PNG, JPEG, HEIC или ICNS. Можно перетащить на квадрат.";
 "Make a copy (keep the original untouched)" = "Создать копию (оригинал не трогать)";
-"Re-sign ad-hoc (otherwise the app may not launch)" = "Переподписать ad-hoc (иначе приложение может не запуститься)";
+"Re-sign after changes (otherwise the app may not launch)" = "Переподписать после изменений (иначе приложение может не запуститься)";
 "Remove quarantine" = "Снять карантин";
 "Apply" = "Применить";
 "A square image, at least 512×512. Best: 1024×1024 PNG with transparency" = "Квадратная картинка от 512×512, лучше 1024×1024 PNG с прозрачностью";
@@ -19,6 +23,9 @@
 "Name is empty" = "Имя пустое";
 "Name must not contain / or :" = "Имя не должно содержать / или :";
 "Bundle ID: Latin letters, digits, “-” and dots only (e.g. com.example.app)" = "Bundle ID: только латиница, цифры, «-» и точки (например com.example.app)";
+"Team ID: exactly 10 Latin letters or digits, or leave empty" = "Team ID: ровно 10 латинских букв или цифр, либо оставьте поле пустым";
+"Changing Team ID requires re-signing" = "Для смены Team ID нужна переподпись";
+"No installed codesigning identity for Team ID %@" = "Для Team ID %@ нет установленного сертификата подписи";
 
 /* Log */
 "Copying to %@…" = "Копирую в %@…";
@@ -28,6 +35,9 @@
 "Renaming to %@…" = "Переименовываю в %@…";
 "Removing quarantine…" = "Снимаю карантин…";
 "Re-signing ad-hoc…" = "Переподписываю ad-hoc…";
+"Re-signing with %@…" = "Переподписываю сертификатом %@…";
+"Executable SHA-256 (before): %@" = "SHA-256 исполняемого файла (до): %@";
+"Executable SHA-256 (after): %@" = "SHA-256 исполняемого файла (после): %@";
 "✅ Done: %@" = "✅ Готово: %@";
 "Not an .app: %@" = "Это не .app: %@";
 

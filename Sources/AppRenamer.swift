@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import CryptoKit
 import UniformTypeIdentifiers
 
 // MARK: - Model
@@ -8,12 +9,47 @@ struct AppInfo {
     let url: URL
     let name: String
     let bundleID: String
+    let teamID: String
+    let executableSHA256: String
     let icon: NSImage
 }
 
 enum RenameError: LocalizedError {
     case message(String)
     var errorDescription: String? { if case .message(let m) = self { return m }; return nil }
+}
+
+func executableURL(for app: URL) -> URL? {
+    guard let bundle = Bundle(url: app),
+          let executable = bundle.infoDictionary?["CFBundleExecutable"] as? String else { return nil }
+    return app.appendingPathComponent("Contents/MacOS").appendingPathComponent(executable)
+}
+
+func sha256(of url: URL) throws -> String {
+    let file = try FileHandle(forReadingFrom: url)
+    defer { try? file.close() }
+    var hasher = SHA256()
+    while true {
+        let chunk = try file.read(upToCount: 1024 * 1024) ?? Data()
+        if chunk.isEmpty { break }
+        hasher.update(data: chunk)
+    }
+    return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+}
+
+func executableSHA256(for app: URL) -> String {
+    guard let executable = executableURL(for: app) else { return "" }
+    return (try? sha256(of: executable)) ?? ""
+}
+
+func teamID(for app: URL) -> String {
+    guard let output = try? run("/usr/bin/codesign", ["-dvvv", app.path]) else { return "" }
+    for line in output.split(separator: "\n") {
+        guard line.hasPrefix("TeamIdentifier=") else { continue }
+        let value = line.dropFirst("TeamIdentifier=".count)
+        return value == "not set" ? "" : String(value)
+    }
+    return ""
 }
 
 func loadAppInfo(_ url: URL) -> AppInfo? {
@@ -24,6 +60,8 @@ func loadAppInfo(_ url: URL) -> AppInfo? {
         ?? url.deletingPathExtension().lastPathComponent
     return AppInfo(url: url, name: name,
                    bundleID: bundle.bundleIdentifier ?? "",
+                   teamID: teamID(for: url),
+                   executableSHA256: executableSHA256(for: url),
                    icon: NSWorkspace.shared.icon(forFile: url.path))
 }
 
@@ -103,9 +141,34 @@ func writeICNS(from source: URL, to dest: URL) throws {
     try run("/usr/bin/iconutil", ["-c", "icns", iconset.path, "-o", dest.path])
 }
 
+struct SigningIdentity: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let teamID: String
+}
+
+func loadSigningIdentities() -> [SigningIdentity] {
+    guard let output = try? run("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"]),
+          let regex = try? NSRegularExpression(pattern: #"^\s*\d+\)\s+([0-9A-F]{40})\s+\"([^\"]+)\"$"#) else { return [] }
+    var identities: [SigningIdentity] = []
+    for line in output.split(separator: "\n") {
+        let line = String(line), nsLine = line as NSString
+        let range = NSRange(location: 0, length: nsLine.length)
+        guard let match = regex.firstMatch(in: line, range: range) else { continue }
+        let id = nsLine.substring(with: match.range(at: 1))
+        let name = nsLine.substring(with: match.range(at: 2))
+        guard let teamRange = name.range(of: #"\(([A-Za-z0-9]{10})\)"#, options: .regularExpression) else { continue }
+        let teamID = String(name[teamRange].dropFirst().dropLast()).uppercased()
+        identities.append(SigningIdentity(id: id, name: name, teamID: teamID))
+    }
+    return identities
+}
+
 struct Options {
     var newName: String
     var newBundleID: String
+    var newTeamID: String
+    var signingIdentity: SigningIdentity?
     var newIcon: URL?
     var makeCopy: Bool
     var resign: Bool
@@ -113,6 +176,17 @@ struct Options {
 }
 
 func process(_ app: AppInfo, _ o: Options, log: @escaping (String) -> Void) throws -> URL {
+    guard o.resign || o.newTeamID == app.teamID else {
+        throw RenameError.message(String(localized: "Changing Team ID requires re-signing"))
+    }
+    if o.resign && !o.newTeamID.isEmpty {
+        guard let identity = o.signingIdentity, identity.teamID == o.newTeamID else {
+            throw RenameError.message(String(localized: "No installed codesigning identity for Team ID \(o.newTeamID)"))
+        }
+    }
+    if !app.executableSHA256.isEmpty {
+        log(String(localized: "Executable SHA-256 (before): \(app.executableSHA256)"))
+    }
     let fm = FileManager.default
     let parent = app.url.deletingLastPathComponent()
     let target = parent.appendingPathComponent(o.newName).appendingPathExtension("app")
@@ -179,8 +253,19 @@ func process(_ app: AppInfo, _ o: Options, log: @escaping (String) -> Void) thro
         _ = try? run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", work.path])
     }
     if o.resign {
-        log(String(localized: "Re-signing ad-hoc…"))
-        try run("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", work.path])
+        var args = ["--force", "--deep"]
+        if let identity = o.signingIdentity, !o.newTeamID.isEmpty {
+            log(String(localized: "Re-signing with \(identity.name)…"))
+            args += ["--sign", identity.id, "--team-identifier", o.newTeamID]
+        } else {
+            log(String(localized: "Re-signing ad-hoc…"))
+            args += ["--sign", "-"]
+        }
+        try run("/usr/bin/codesign", args + [work.path])
+    }
+    let finalHash = executableSHA256(for: work)
+    if !finalHash.isEmpty {
+        log(String(localized: "Executable SHA-256 (after): \(finalHash)"))
     }
 
     let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
@@ -235,9 +320,11 @@ enum Identity {
 
 @MainActor
 final class ViewModel: ObservableObject {
+    @Published var signingIdentities = loadSigningIdentities()
     @Published var app: AppInfo?
     @Published var newName = ""
     @Published var newBundleID = ""
+    @Published var newTeamID = ""
     @Published var newIcon: URL?
     @Published var newIconPreview: NSImage?
     @Published var makeCopy = true
@@ -253,6 +340,7 @@ final class ViewModel: ObservableObject {
         app = info
         newName = info.url.deletingPathExtension().lastPathComponent
         newBundleID = info.bundleID
+        newTeamID = info.teamID
         newIcon = nil
         newIconPreview = nil
         log = []
@@ -303,13 +391,26 @@ final class ViewModel: ObservableObject {
         if newBundleID.range(of: #"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$"#, options: .regularExpression) == nil {
             return String(localized: "Bundle ID: Latin letters, digits, “-” and dots only (e.g. com.example.app)")
         }
+        let teamID = newTeamID.trimmingCharacters(in: .whitespaces)
+        if !teamID.isEmpty && teamID.range(of: #"^[A-Za-z0-9]{10}$"#, options: .regularExpression) == nil {
+            return String(localized: "Team ID: exactly 10 Latin letters or digits, or leave empty")
+        }
+        if teamID.uppercased() != (app?.teamID ?? "") && !resign {
+            return String(localized: "Changing Team ID requires re-signing")
+        }
+        if resign && !teamID.isEmpty && !signingIdentities.contains(where: { $0.teamID == teamID.uppercased() }) {
+            return String(localized: "No installed codesigning identity for Team ID \(teamID.uppercased())")
+        }
         return nil
     }
 
     func apply() {
         guard let app else { return }
+        let teamID = newTeamID.trimmingCharacters(in: .whitespaces).uppercased()
+        let identity = signingIdentities.first { $0.teamID == teamID }
         let opts = Options(newName: newName.trimmingCharacters(in: .whitespaces),
-                           newBundleID: newBundleID, newIcon: newIcon, makeCopy: makeCopy,
+                           newBundleID: newBundleID, newTeamID: teamID, signingIdentity: identity,
+                           newIcon: newIcon, makeCopy: makeCopy,
                            resign: resign, removeQuarantine: removeQuarantine)
         busy = true
         log = []
@@ -374,7 +475,7 @@ struct ContentView: View {
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: 120)
+                .frame(minHeight: 60, maxHeight: 120)
                 .padding(8)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
             }
@@ -395,6 +496,13 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(app.name).font(.headline)
                     Text(app.bundleID).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text("Team ID: \(app.teamID.isEmpty ? String(localized: "not set") : app.teamID)")
+                        .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    if !app.executableSHA256.isEmpty {
+                        Text("SHA-256: \(app.executableSHA256)")
+                            .font(.caption.monospaced()).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    }
                     Text(app.url.path).font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
                 }
             } else {
@@ -405,7 +513,7 @@ struct ContentView: View {
             Button("Choose…") { vm.choose() }
         }
         .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 84)
+        .frame(maxWidth: .infinity, minHeight: 112)
         .background(
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(dropTargeted ? Color.accentColor : Color.secondary.opacity(0.4),
@@ -465,6 +573,26 @@ struct ContentView: View {
                         }
                     }
                 }
+                GridRow {
+                    Text("Team ID")
+                    HStack(spacing: 6) {
+                        TextField("", text: $vm.newTeamID).textFieldStyle(.roundedBorder)
+                        if !vm.signingIdentities.isEmpty {
+                            Menu {
+                                ForEach(vm.signingIdentities) { identity in
+                                    Button("\(identity.teamID) — \(identity.name)") {
+                                        vm.newTeamID = identity.teamID
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "signature")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help("Choose an installed signing identity")
+                        }
+                    }
+                }
                 GridRow(alignment: .center) {
                     Text("Icon")
                     HStack(spacing: 10) {
@@ -487,7 +615,7 @@ struct ContentView: View {
                 }
             }
             Toggle("Make a copy (keep the original untouched)", isOn: $vm.makeCopy)
-            Toggle("Re-sign ad-hoc (otherwise the app may not launch)", isOn: $vm.resign)
+            Toggle("Re-sign after changes (otherwise the app may not launch)", isOn: $vm.resign)
             Toggle("Remove quarantine", isOn: $vm.removeQuarantine)
             HStack {
                 if let err = vm.validationError {

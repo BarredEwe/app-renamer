@@ -27,10 +27,12 @@
 - Drop an `.app` onto the window or onto the **App Renamer icon in the Dock**, or pick one with **Choose…**. Drop an image together with it (or on its own) to use it as the new icon. **Open With → App Renamer** in Finder works too.
 - **Name**: updates `CFBundleName`, `CFBundleDisplayName`, the `.app` folder name and localized names in `*.lproj/InfoPlist.strings`.
 - **Bundle ID**: updates `CFBundleIdentifier`.
+- **Team ID**: signs with an installed codesigning certificate for the selected team and updates `TeamIdentifier`. Leave it empty for ad-hoc signing.
+- **Executable SHA-256**: shows the main executable's hash and logs it before and after processing.
 - **Icon**: PNG, JPEG, HEIC or ICNS. The image is turned into an `.icns` with every required size, and it overrides an icon from `Assets.car` too.
-- **✨ Generated identity**: the sparkle button by each field invents a plausible name and a matching bundle ID — coined brand words like “Viosoft” or “Valenest Hub”, with bundle IDs like `io.runetide.viosoft`, not UUID gibberish.
+- **✨ Generated identity**: the sparkle buttons by the name and bundle ID fields invent a plausible name and a matching bundle ID — coined brand words like “Viosoft” or “Valenest Hub”, with bundle IDs like `io.runetide.viosoft`, not UUID gibberish.
 - **Copy mode** (on by default): the original stays untouched, and `New Name.app` appears next to it.
-- **Ad-hoc re-signing** after the changes. Without it, macOS refuses to launch the modified app.
+- **Re-signing** after the changes, with an installed team certificate or ad-hoc. Without it, macOS refuses to launch the modified app.
 - **Quarantine removal** (`com.apple.quarantine`).
 - Refreshes the Launch Services cache, so the new name and icon show up right away.
 - English and Russian UI, picked from your system language.
@@ -70,7 +72,7 @@ open -a AppRenamer --args /Applications/Some.app ~/Pictures/new-icon.png
 
 ## Limitations
 
-- Re-signing **drops the original entitlements and the developer signature**. Regular apps keep working as before. Apps that rely on iCloud, Keychain groups, push notifications or check their own signature may only partly work.
+- Re-signing **drops the original entitlements and replaces the original signature**. A non-empty Team ID requires that team's signing certificate and private key in Keychain; macOS rejects an arbitrary Team ID in an ad-hoc signature. Apps that rely on iCloud, Keychain groups, push notifications or check their own signature may only partly work.
 - macOS won't let you modify App Store and system apps in place. Use copy mode, or grant App Renamer access under **System Settings → Privacy & Security → App Management**.
 - macOS treats an app with a new bundle ID as a different app: it won't see the original's settings and data.
 - Apps with auto-update (Sparkle and the like) may revert your changes when they update.
@@ -78,7 +80,7 @@ open -a AppRenamer --args /Applications/Some.app ~/Pictures/new-icon.png
 
 ## How it works
 
-All the code is in one file, [`Sources/AppRenamer.swift`](Sources/AppRenamer.swift): SwiftUI plus the system tools `ditto`, `codesign`, `iconutil`, `xattr` and `lsregister`. Translations live in [`Resources/ru.lproj/Localizable.strings`](Resources/ru.lproj/Localizable.strings), and the source strings are the English ones. The app icon is drawn by [`tools/make-icon.swift`](tools/make-icon.swift):
+All the code is in one file, [`Sources/AppRenamer.swift`](Sources/AppRenamer.swift): SwiftUI plus the system tools `ditto`, `codesign`, `security`, `iconutil`, `xattr` and `lsregister`. Translations live in [`Resources/ru.lproj/Localizable.strings`](Resources/ru.lproj/Localizable.strings), and the source strings are the English ones. The app icon is drawn by [`tools/make-icon.swift`](tools/make-icon.swift):
 
 ```bash
 swift tools/make-icon.swift Resources/icon.png
